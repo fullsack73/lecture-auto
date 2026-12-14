@@ -57,7 +57,7 @@ def test_adapters_do_not_send_global_quality_reports(provider):
         adapter.ollama = MagicMock()
         adapter.ollama.chat.return_value = {"message": {"content": "clean"}}
         calls = adapter.ollama.chat
-    adapter.refine_transcript("lecture " * 300, evidence={"quality": {"secret_report": "x" * 10000}})
+    adapter.refine_transcript("lecture example " * 150, evidence={"quality": {"secret_report": "x" * 10000}})
     assert calls.call_count > 1
     assert all("secret_report" not in str(call.kwargs) for call in calls.call_args_list)
 
@@ -70,7 +70,8 @@ def test_usage_log_has_counts_and_no_response_text(tmp_path, monkeypatch):
     try:
         _log_llm_usage("gemini", "refine", SimpleNamespace(
             usage_metadata=SimpleNamespace(prompt_token_count=123, candidates_token_count=45,
-                                           cached_content_token_count=10), text="private transcript"),
+                                           cached_content_token_count=10), text="private transcript",
+            candidates=[SimpleNamespace(finish_reason="STOP")]),
             input_characters={"transcript": 100, "context": 20, "system": 10})
         _log_llm_usage("ollama", "notes", {"prompt_eval_count": 77, "eval_count": 22,
                                           "message": {"content": "private notes"}})
@@ -79,6 +80,7 @@ def test_usage_log_has_counts_and_no_response_text(tmp_path, monkeypatch):
         ))
         content = (tmp_path / ".lecture_auto/logs/llm-usage.jsonl").read_text()
         records = [json.loads(line) for line in content.splitlines()]
+        assert records[0]["finish_reason"] == "STOP"
         assert records[0]["input_tokens"] == 123
         assert records[0]["cached_tokens"] == 10
         assert records[0]["input_characters"] == {"transcript": 100, "context": 20, "system": 10}

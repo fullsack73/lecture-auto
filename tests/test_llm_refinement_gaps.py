@@ -42,7 +42,7 @@ def test_end_to_end_refinement_chunking(store: SessionMetadataStore) -> None:
     raw_path = transcripts_dir / "long-session-1-raw.md"
     
     # Create a string longer than chunk size (4000)
-    long_word = "Word " * 1000  # 5000 characters
+    long_word = "Word pair " * 500  # 5000 characters
     raw_path.write_text(long_word)
     
     # Configure the mock adapter

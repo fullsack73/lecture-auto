@@ -176,7 +176,7 @@ LLM 요청별 단계·호출 수·시간과 provider가 제공한 입력/출력/
 생성 작업을 중단하지 않는다. 로그의 requests는 완료된 SDK 호출 수이며 내부 HTTP
 재시도 횟수나 실패 응답의 토큰 사용량을 나타내지 않는다. 정제 요청은 본문·보조 문맥·system instruction의
 문자 수도 분리해서 기록한다. 노트 내용 검토는 `note_audit` 단계로 기록한다.
-Gemini 노트 요청은 API가 제공한 종료 사유(`finish_reason`)도 기록한다.
+Gemini 정제와 노트 요청은 API가 제공한 종료 사유(`finish_reason`)도 기록한다.
 
 LLM refine는 raw sidecar의 timestamp, confidence, 1차/2차 ASR 정보를 선택적 evidence로
 받는다. 문장부호·띄어쓰기·문장 경계·무의미 반복뿐 아니라 강의 주제와 인접 문장으로
@@ -241,4 +241,8 @@ lecture-auto --help
 설정의 API key는 해시 입력으로만 사용하며 파일에 저장하지 않는다. 실패·취소 시 완료한
 구간을 유지하고 최종 전사문과 audit 저장 성공 후 checkpoint를 삭제한다. 비어 있거나
 손상된 checkpoint는 재사용하지 않는다. Gemini add-on에도 선택적 checkpoint_path를 전달한다.
+정제 구간 전체가 동일한 어절 16회 이상으로만 구성되면 마지막 문장부호를 제외하고
+문자만 있는 경우에 한해 원래 어절을 문장부호와 함께 한 번 보존한다. 이 경우 모델을 호출하지
+않고 같은 checkpoint에 저장한다. 다른 구간에서 모델 응답이 비면 해당 구간 번호와 함께
+실패하고 이전까지 완료한 구간만 유지한다.
 정제 지시문은 보존·교정·불확실성 규칙을 유지하면서 압축한다.

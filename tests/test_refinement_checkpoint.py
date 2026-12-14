@@ -66,3 +66,35 @@ def test_healthy_rows_omitted_and_late_uncertain_rows_preserved():
     scoped = chunk_refinement_evidence(raw, [raw], build_refinement_evidence({'segments': segments}))[0]
     assert len(scoped['segments']) == 1
     assert scoped['segments'][0][2] == 100
+
+
+@pytest.mark.parametrize("provider", ["gemini", "ollama"])
+def test_repetition_only_tail_is_refined_once_without_empty_model_output(tmp_path, provider):
+    config = LLMConfig(provider=provider, api_key="fake", chunk_size=4000)
+    with patch("google.genai.Client"):
+        adapter = GeminiLLMAdapter(config) if provider == "gemini" else OllamaLLMAdapter(config)
+    if provider == "gemini":
+        call = adapter.client.models.generate_content
+        call.side_effect = [SimpleNamespace(text="Edited."), SimpleNamespace(text=None)]
+    else:
+        adapter.ollama = MagicMock()
+        call = adapter.ollama.chat
+        call.side_effect = [{"message": {"content": "Edited."}}, {"message": {"content": ""}}]
+    raw = "A topic. " * 444 + "word. " * 170
+    path = tmp_path / "checkpoint.json"
+    with patch("lecture_auto.llm_adapter._log_llm_usage"):
+        for _ in range(2):
+            assert adapter.refine_transcript(raw, checkpoint_path=str(path)) == "Edited.\nword."
+    call.assert_called_once()
+    assert json.loads(path.read_text())["completed"] == ["Edited.", "word."]
+
+
+@pytest.mark.parametrize("raw", ["word. " * 170 + "important", "yes " * 15, "42 " * 170])
+def test_empty_response_for_other_text_is_not_saved(tmp_path, raw):
+    with patch("google.genai.Client"):
+        adapter = GeminiLLMAdapter(LLMConfig(api_key="fake"))
+    adapter.client.models.generate_content.return_value = SimpleNamespace(text=None)
+    path = tmp_path / "checkpoint.json"
+    with patch("lecture_auto.llm_adapter._log_llm_usage"), pytest.raises(LLMTransientNetworkError, match="empty"):
+        adapter.refine_transcript(raw, checkpoint_path=str(path))
+    assert not path.exists()

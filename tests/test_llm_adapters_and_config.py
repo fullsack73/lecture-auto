@@ -116,7 +116,7 @@ def test_refine_transcript_uses_adaptive_chunk_size_for_large_input() -> None:
     with patch("google.genai.Client", return_value=mock_client_instance):
         adapter = GeminiLLMAdapter(config)
 
-    raw_text = "word " * 7200  # ~36k chars
+    raw_text = "word pair " * 3600  # ~36k chars
     adapter.refine_transcript(raw_text)
 
     chunk_lengths: list[int] = []

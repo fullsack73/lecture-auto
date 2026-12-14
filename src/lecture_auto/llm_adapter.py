@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 from datetime import datetime, timezone
 from pathlib import Path
 import re
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from lecture_auto.llm_config import LLMConfig, normalize_gemini_model_name
 
@@ -46,7 +46,7 @@ def _log_llm_usage(
         value = usage.get(field) if isinstance(usage, dict) else getattr(usage, field, None)
         if type(value) is int:
             record[name] = value
-    if provider == "gemini" and (stage.startswith("note") or stage == "syntax_repair"):
+    if provider == "gemini" and (stage.startswith("note") or stage in {"syntax_repair", "refine"}):
         candidates = getattr(response, "candidates", None)
         reason = getattr(candidates[0], "finish_reason", None) if candidates else None
         if isinstance(reason, str):
@@ -168,6 +168,47 @@ def _build_transcript_refinement_prompt(
         ">>>"
         f"{format_refinement_evidence(evidence)}"
     )
+
+
+def _refine_chunks(
+    raw_text: str,
+    config: LLMConfig,
+    evidence: dict[str, object] | None,
+    checkpoint_path: str | None,
+    system_instructions: str,
+    generate: Callable[[str, str], str],
+) -> str:
+    chunk_size = config.resolve_chunk_size(len(raw_text))
+    from lecture_auto.stt_refinement import RefinementCheckpoint, chunk_refinement_evidence, segment_chunks
+
+    chunks = segment_chunks(
+        raw_text,
+        chunk_size=chunk_size,
+        overlap_characters=0,
+    )
+
+    fingerprint = hashlib.sha256(json.dumps(
+        [raw_text, chunks, evidence, system_instructions, asdict(config)],
+        ensure_ascii=False, sort_keys=True,
+    ).encode()).hexdigest()
+    checkpoint = RefinementCheckpoint(checkpoint_path, fingerprint, len(chunks))
+    scoped = chunk_refinement_evidence(raw_text, chunks, evidence)
+
+    for index in range(len(checkpoint.completed), len(chunks)):
+        chunk = chunks[index]
+        words = chunk.split()
+        # A whole chunk of ASR repetition has no other text left after removing filler.
+        if len(words) >= 16 and len(set(words)) == 1 and words[0].rstrip(".,!?…。！？").isalpha():
+            text = words[0]
+        else:
+            prompt = _build_transcript_refinement_prompt(chunk, evidence=scoped[index])
+            text = generate(chunk, prompt).strip()
+            if not text:
+                raise LLMTransientNetworkError(
+                    f"{config.provider} returned empty text for transcript chunk {index + 1}/{len(chunks)}."
+                )
+        checkpoint.append(text)
+    return "\n".join(checkpoint.completed)
 
 
 def _build_structured_notes_json_system_instruction(
@@ -980,53 +1021,30 @@ class GeminiLLMAdapter:
             language=self.config.language,
         )
 
-        chunk_size = self.config.resolve_chunk_size(len(raw_text))
-        from lecture_auto.stt_refinement import segment_chunks, chunk_refinement_evidence
+        def generate(chunk: str, prompt: str) -> str:
+            config_dict: dict = {"system_instruction": system_instructions}
+            _apply_thinking_config(
+                config_dict,
+                types,
+                self.config.model_name,
+                self.config.thinking_level,
+            )
 
-        chunks = segment_chunks(
-            raw_text,
-            chunk_size=chunk_size,
-            overlap_characters=0,
-        )
-        from lecture_auto.stt_refinement import RefinementCheckpoint
-
-        fingerprint = hashlib.sha256(json.dumps(
-            [raw_text, chunks, evidence, system_instructions, asdict(self.config)],
-            ensure_ascii=False, sort_keys=True,
-        ).encode()).hexdigest()
-        checkpoint = RefinementCheckpoint(checkpoint_path, fingerprint, len(chunks))
-        scoped = chunk_refinement_evidence(raw_text, chunks, evidence)
+            response = self.client.models.generate_content(
+                model=self._normalize_model_name(self.config.model_name),
+                contents=prompt,
+                config=config_dict,  # type: ignore
+            )
+            _log_llm_usage("gemini", "refine", response, input_characters={
+                "transcript": len(chunk), "context": len(prompt) - len(chunk),
+                "system": len(system_instructions),
+            })
+            return getattr(response, "text", "") or ""
 
         try:
-            for index in range(len(checkpoint.completed), len(chunks)):
-                chunk, chunk_evidence = chunks[index], scoped[index]
-                prompt = _build_transcript_refinement_prompt(
-                    chunk,
-                    evidence=chunk_evidence,
-                )
-
-                config_dict: dict = {"system_instruction": system_instructions}
-                _apply_thinking_config(
-                    config_dict,
-                    types,
-                    self.config.model_name,
-                    self.config.thinking_level,
-                )
-
-                response = self.client.models.generate_content(
-                    model=self._normalize_model_name(self.config.model_name),
-                    contents=prompt,
-                    config=config_dict,  # type: ignore
-                )
-                _log_llm_usage("gemini", "refine", response, input_characters={
-                        "transcript": len(chunk), "context": len(prompt) - len(chunk),
-                        "system": len(system_instructions),
-                    })
-                text = (getattr(response, "text", "") or "").strip()
-                checkpoint.append(text)
-                
-            return "\n".join(checkpoint.completed)
-
+            return _refine_chunks(raw_text, self.config, evidence, checkpoint_path, system_instructions, generate)
+        except LLMTransientNetworkError:
+            raise
         except PermissionDenied as exc:
             raise LLMProviderAuthError(f"Gemini authentication failed: {exc}") from exc
         except DeadlineExceeded as exc:
@@ -1200,46 +1218,22 @@ class _ChatLLMAdapter:
             language=self.config.language,
         )
 
-        chunk_size = self.config.resolve_chunk_size(len(raw_text))
-        from lecture_auto.stt_refinement import segment_chunks, chunk_refinement_evidence
-
-        chunks = segment_chunks(
-            raw_text,
-            chunk_size=chunk_size,
-            overlap_characters=0,
-        )
-        from lecture_auto.stt_refinement import RefinementCheckpoint
-
-        fingerprint = hashlib.sha256(json.dumps(
-            [raw_text, chunks, evidence, system_instructions, asdict(self.config)],
-            ensure_ascii=False, sort_keys=True,
-        ).encode()).hexdigest()
-        checkpoint = RefinementCheckpoint(checkpoint_path, fingerprint, len(chunks))
-        scoped = chunk_refinement_evidence(raw_text, chunks, evidence)
+        def generate(chunk: str, prompt: str) -> str:
+            response = self._chat(
+                model=self.config.model_name,
+                messages=[
+                    {"role": "system", "content": system_instructions},
+                    {"role": "user", "content": prompt}
+                ]
+            )
+            _log_llm_usage(self.config.provider, "refine", response, input_characters={
+                "transcript": len(chunk), "context": len(prompt) - len(chunk),
+                "system": len(system_instructions),
+            })
+            return response.get("message", {}).get("content") or ""
 
         try:
-            for index in range(len(checkpoint.completed), len(chunks)):
-                chunk, chunk_evidence = chunks[index], scoped[index]
-                prompt = _build_transcript_refinement_prompt(
-                    chunk,
-                    evidence=chunk_evidence,
-                )
-
-                response = self._chat(
-                    model=self.config.model_name,
-                    messages=[
-                        {"role": "system", "content": system_instructions},
-                        {"role": "user", "content": prompt}
-                    ]
-                )
-                _log_llm_usage(self.config.provider, "refine", response, input_characters={
-                    "transcript": len(chunk), "context": len(prompt) - len(chunk),
-                    "system": len(system_instructions),
-                })
-                text = response.get("message", {}).get("content", "").strip()
-                checkpoint.append(text)
-            return "\n".join(checkpoint.completed)
-
+            return _refine_chunks(raw_text, self.config, evidence, checkpoint_path, system_instructions, generate)
         except (LLMConfigError, LLMProviderAuthError, LLMTransientNetworkError):
             raise
         except Exception as exc:
