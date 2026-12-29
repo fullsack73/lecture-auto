@@ -7,7 +7,10 @@ from google.genai import types
 from typer.testing import CliRunner
 
 from lecture_auto.cli import app
-from lecture_auto.llm_adapter import GeminiLLMAdapter, LLMConfig
+from lecture_auto.llm_adapter import (
+    GeminiLLMAdapter, LLMConfig, LLMNoteQualityError, LLMTransientNetworkError,
+    _material_reference_note, _scope_material_note, _select_material_pdf,
+)
 from lecture_auto.session_metadata_store import SessionMetadataStore
 from lecture_auto.session_service import SessionCommandError, SessionService
 
@@ -245,7 +248,7 @@ def test_pdf_is_read_once_for_chunk_merge_and_repair():
             if prompt.startswith("Extract a compact"):
                 return MagicMock(text=reference)
             if prompt.startswith("Chunk: "):
-                return MagicMock(text='{"evidence": [{"topic": "Topic A", "detail": "Lecture content."}]}')
+                return MagicMock(text='{"evidence": [{"topic": "Topic A", "detail": "Lecture content.", "anchor": "lecture content."}]}')
             if prompt.startswith("Build the final study note"):
                 return MagicMock(text=json.dumps(_note_payload(detailed_title="Sub Topic 1")))
             if "Study note:\n" in prompt:
@@ -258,8 +261,15 @@ def test_pdf_is_read_once_for_chunk_merge_and_repair():
         assert sum(any(item is uploaded for item in c.kwargs["contents"]) for c in calls) == 1
         for call in calls[1:]:
             system = call.kwargs["config"]["system_instruction"]
-            if "Study note:\n" in call.kwargs["contents"][0]:
+            prompt = call.kwargs["contents"][0]
+            if "Study note:\n" in prompt:
                 assert "Material reference" not in system
+                assert "lecture content." in prompt
+                assert "E = mc^2" in prompt
+                continue
+            if prompt.startswith("Build the final study note"):
+                assert "Material reference" not in system
+                assert "Lecture content." in prompt
                 continue
             actual_reference = system.split("not proof of spoken facts):\n", 1)[1]
             assert len(actual_reference) == 8000
@@ -280,3 +290,103 @@ def test_empty_pdf_reference_fails_without_repeating_pdf():
             adapter.generate_notes("lecture", "template", material_path="input.pdf")
         assert client.models.generate_content.call_count == 1
         client.files.delete.assert_called_once_with(name="files/reference")
+
+
+def _sample_slides(path: Path) -> None:
+    from reportlab.pdfgen.canvas import Canvas
+
+    pdf = Canvas(str(path))
+    for number in range(1, 11):
+        text = ("Gradient descent learning rate" if number == 5 else
+                f"Unrelated chapter{number} topic{number} example{number}")
+        pdf.drawString(50, 100, text)
+        pdf.showPage()
+    pdf.save()
+
+
+def test_pdf_screening_preserves_original_page_numbers_and_falls_back(tmp_path):
+    from pypdf import PdfReader
+
+    path = tmp_path / "slides.pdf"
+    _sample_slides(path)
+    original = path.read_bytes()
+    with _select_material_pdf(str(path), "Gradient descent uses a learning rate.") as (selected, pages):
+        assert pages == [4, 5, 6]
+        assert Path(selected) != path
+        reader = PdfReader(selected)
+        assert len(reader.pages) == 3
+        assert "Gradient descent" in reader.pages[1].extract_text()
+    assert not Path(selected).exists()
+    assert path.read_bytes() == original
+    with _select_material_pdf(str(path), "경사 하강법을 설명합니다.") as (selected, pages):
+        assert selected == str(path)
+        assert pages == []
+
+
+def test_reference_context_is_scoped_per_chunk():
+    reference = _material_reference_note("\n".join(
+        f"[PDF p. {number}]\n" + (
+            "Gradient descent uses learning rate." if number == 5 else
+            f"chapter{number} topic{number} example{number}"
+        ) for number in range(1, 11)
+    ))
+    scoped = _scope_material_note(reference, "Gradient descent learning rate")
+    assert "[PDF p. 5]" in scoped
+    assert "[PDF p. 4]" in scoped
+    assert "[PDF p. 1]" not in scoped
+    assert _scope_material_note(reference, "경사하강법") == reference
+
+
+def test_material_reference_is_reused_after_note_failure_and_invalidated(tmp_path):
+    path = tmp_path / "slides.pdf"
+    _sample_slides(path)
+    with patch("google.genai.Client") as client_cls:
+        adapter = GeminiLLMAdapter(LLMConfig(api_key="fake"))
+        client = client_cls.return_value
+        client.files.upload.return_value.name = "files/reference"
+        client.models.generate_content.side_effect = [
+            MagicMock(text="[PDF p. 5]\nGradient descent learning rate."),
+            RuntimeError("note request failed"),
+            MagicMock(text=json.dumps(_note_payload())),
+            MagicMock(text='{"issues": []}'),
+            MagicMock(text="NO_RELEVANT_MATERIAL"),
+            MagicMock(text=json.dumps(_note_payload())),
+            MagicMock(text='{"issues": []}'),
+        ]
+        with pytest.raises(LLMTransientNetworkError, match="note request failed"):
+            adapter.generate_notes("Gradient descent learning rate.", "template", material_path=str(path))
+        adapter.generate_notes("Gradient descent learning rate.", "template", material_path=str(path))
+        assert client.files.upload.call_count == 1
+        prompt = client.models.generate_content.call_args_list[0].kwargs["contents"][0]
+        assert "original PDF pages [4, 5, 6]" in prompt
+        adapter.generate_notes("A different lecture.", "template", material_path=str(path))
+        assert client.files.upload.call_count == 2
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_material_only_examples_are_removed_or_note_is_rejected(removed):
+    note = _note_payload()
+    note["examples_mentioned"] = ["Adam optimizer"]
+    finding = {"issues": [{"section": "examples_mentioned", "kind": "unsupported",
+                           "message": "Remove unspoken Adam example.", "chunk_ids": []}]}
+    with patch("google.genai.Client") as client_cls, patch("os.path.exists", return_value=True):
+        adapter = GeminiLLMAdapter(LLMConfig(api_key="fake"))
+        client = client_cls.return_value
+        responses = [
+            MagicMock(text="[PDF p. 8]\nAdam optimizer example."),
+            MagicMock(text=json.dumps(note)),
+            MagicMock(text=json.dumps(finding)),
+            MagicMock(text=json.dumps({"examples_mentioned": [] if removed else ["Adam optimizer"]})),
+            MagicMock(text=json.dumps({"issues": []} if removed else finding)),
+        ]
+        client.models.generate_content.side_effect = responses
+        if removed:
+            result = adapter.generate_notes("Gradient descent only.", "template", material_path="input.pdf")
+            assert "Adam optimizer" not in result
+            assert "Detailed bullet" in result
+            assert "Gradient descent only." in client.models.generate_content.call_args_list[2].kwargs["contents"][0]
+            assert "Detailed bullet" not in client.models.generate_content.call_args_list[3].kwargs["contents"][0]
+        else:
+            with pytest.raises(LLMNoteQualityError, match="verify removal"):
+                adapter.generate_notes("Gradient descent only.", "template", material_path="input.pdf")
+        assert client.models.generate_content.call_count == 5

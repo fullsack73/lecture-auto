@@ -297,6 +297,10 @@ gemma-4-26b-a4b-it
 gemma-4-31b-it
 ```
 
+### OpenAI API
+
+OpenAI 애드온은 `OPENAI_API_KEY` 또는 데스크톱 설정에 저장된 OpenAI 키를 사용한다. 설치 명령과 모델 요구 사항은 [OpenAI provider 설정](README.ko.md#providers)을 참고한다.
+
 ### Ollama
 
 Ollama는 API key가 필요 없다. Ollama server가 떠 있고 model이 준비되어 있어야 한다.
@@ -382,13 +386,14 @@ LLM_PROVIDER
 LLM_MODEL
 LLM_THINKING_LEVEL
 GEMINI_API_KEY
+OPENAI_API_KEY
 ```
 
 ## Troubleshooting
 
 ### `No LLM adapter configured`
 
-Google API key가 없거나 Ollama provider/model 설정이 맞지 않다.
+선택한 provider와 자격 증명을 확인한다. OpenAI를 사용하는 경우 OpenAI 키가 설정되어 있고 공유 SDK가 설치되어 있는지 확인한다.
 
 Google API:
 

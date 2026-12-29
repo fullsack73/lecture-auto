@@ -7,7 +7,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from lecture_auto.llm_config import DEFAULT_GEMINI_MODEL, DEFAULT_OPENROUTER_MODEL, LLMConfig, normalize_gemini_model_name
+from lecture_auto.llm_config import (
+    DEFAULT_GEMINI_MODEL, DEFAULT_LLM_MODELS, LLMConfig, normalize_gemini_model_name,
+    normalize_llm_provider, remembered_llm_models,
+)
 from lecture_auto.stt_config import STTConfig
 
 if TYPE_CHECKING:
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
 
 
 SECRET_SERVICE = "lecture-auto"
-LLM_SECRET_FIELDS = {"gemini": "gemini_api_key", "openrouter": "openrouter_api_key"}
+LLM_SECRET_FIELDS = {"gemini": "gemini_api_key", "openai": "openai_api_key", "openrouter": "openrouter_api_key"}
 SECRET_FIELDS = ("stt_api_key", *LLM_SECRET_FIELDS.values())
 WORKSPACE_DIRECTORIES = ("metadata", "recordings", "transcripts", "notes", "materials")
 
@@ -79,6 +82,7 @@ class AppConfig:
     capture_backend: str | None = None
     stt: STTConfig = field(default_factory=STTConfig)
     llm: LLMConfig = field(default_factory=lambda: LLMConfig(api_key=None))
+    llm_models: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.workspace = Path(self.workspace).expanduser().resolve()
@@ -198,20 +202,14 @@ class ConfigRepository:
             dynaudnorm_g=self._optional_int(data.get("dynaudnorm_g")),
             gain_db=self._optional_float(data.get("gain_db")),
         )
-        provider = str(os.environ.get("LLM_PROVIDER") or data.get("llm_provider") or "gemini").lower()
-        if provider in {"google", "google_api", "google-api", "google api"}:
-            provider = "gemini"
-        if provider == "local":
-            provider = "ollama"
+        provider = normalize_llm_provider(os.environ.get("LLM_PROVIDER") or data.get("llm_provider"))
         secret_field = LLM_SECRET_FIELDS.get(provider)
         api_key = os.environ.get(secret_field.upper()) if secret_field else None
         if load_secrets and secret_field and not api_key:
             api_key = self.get_secret(secret_field)
-        default_model = {
-            "ollama": "gemma4:31b-cloud",
-            "openrouter": DEFAULT_OPENROUTER_MODEL,
-        }.get(provider, DEFAULT_GEMINI_MODEL)
-        model_name = os.environ.get("LLM_MODEL") or data.get("llm_model_name") or default_model
+        default_model = DEFAULT_LLM_MODELS.get(provider, DEFAULT_GEMINI_MODEL)
+        llm_models = remembered_llm_models(data)
+        model_name = os.environ.get("LLM_MODEL") or llm_models.get(provider) or default_model
         if provider == "gemini":
             model_name = normalize_gemini_model_name(str(model_name))
         llm = LLMConfig(
@@ -232,10 +230,18 @@ class ConfigRepository:
             capture_backend=data.get("capture_backend"),
             stt=stt,
             llm=llm,
+            llm_models=llm_models,
         )
 
     def save(self, config: AppConfig) -> None:
         self._validate(config)
+        models = remembered_llm_models(self._read_raw())
+        models.update(config.llm_models)
+        if config.llm.model_name.strip():
+            models[config.llm.provider] = config.llm.model_name
+        else:
+            models.pop(config.llm.provider, None)
+        config.llm_models = models
         data = {
             "config_version": 2,
             "workspace": str(config.workspace),
@@ -273,6 +279,7 @@ class ConfigRepository:
             "gain_db": config.stt.gain_db,
             "llm_provider": config.llm.provider,
             "llm_model_name": config.llm.model_name,
+            "llm_models": models,
             "llm_thinking_level": config.llm.thinking_level,
             "llm_language": config.llm.language,
             "ollama_base_url": config.llm.ollama_base_url,
@@ -404,7 +411,7 @@ def build_service_container(
             llm_adapter = gemini_adapter_cls(config.llm)
         else:
             llm_adapter = gemini_adapter_cls(config.llm, runtime_manager=local_runtime)
-    elif config.llm.provider == "openrouter" and config.llm.api_key:
+    elif config.llm.provider in {"openai", "openrouter"} and config.llm.api_key:
         from lecture_auto.gemini_addon import HostedLLMAddonAdapter
 
         llm_adapter = HostedLLMAddonAdapter(config.llm, local_runtime)

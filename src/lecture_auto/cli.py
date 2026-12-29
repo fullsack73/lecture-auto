@@ -12,6 +12,9 @@ from lecture_auto.llm_adapter import GeminiLLMAdapter, OllamaLLMAdapter
 from lecture_auto.llm_config import (
     GEMINI_MODEL_CHOICES,
     normalize_gemini_model_name,
+    normalize_llm_provider,
+    set_llm_model,
+    switch_llm_provider,
 )
 from lecture_auto.session_metadata_store import SessionMetadataStore
 from lecture_auto.session_service import SessionCommandError, SessionService
@@ -298,7 +301,8 @@ def config_set(
     stt_quality_retry_context_seconds: float | None = typer.Option(None, "--stt-quality-retry-context-seconds", help="Context padding around suspect windows"),
     stt_quality_retry_max_windows: int | None = typer.Option(None, "--stt-quality-retry-max-windows", help="Maximum selective retry windows"),
     stt_quality_retry_max_seconds: float | None = typer.Option(None, "--stt-quality-retry-max-seconds", help="Maximum total audio seconds retried"),
-    llm_provider: str | None = typer.Option(None, "--llm-provider", help="gemini, openrouter, or ollama"),
+    llm_provider: str | None = typer.Option(None, "--llm-provider", help="gemini, openai, openrouter, or ollama"),
+    openai_api_key: str | None = typer.Option(None, "--openai-api-key", help="OpenAI API key"),
     openrouter_api_key: str | None = typer.Option(None, "--openrouter-api-key", help="OpenRouter API key"),
     gemini_api_key: str | None = typer.Option(None, "--gemini-api-key", help="Google API key for hosted LLMs"),
     llm_model_name: str | None = typer.Option(None, "--llm-model", help="Model ID for the selected LLM provider"),
@@ -505,19 +509,22 @@ def config_set(
 
     if llm_provider is not None:
         llm_provider = llm_provider.strip().lower()
-        if llm_provider not in {"gemini", "openrouter", "ollama"}:
-            raise typer.BadParameter("LLM provider must be gemini, openrouter, or ollama", param_hint="--llm-provider")
-        if llm_provider != config_data.get("llm_provider", "gemini"):
-            config_data.pop("llm_model_name", None)
-        config_data["llm_provider"] = llm_provider
+        if llm_provider not in {"gemini", "openai", "openrouter", "ollama"}:
+            raise typer.BadParameter("LLM provider must be gemini, openai, openrouter, or ollama", param_hint="--llm-provider")
+        switch_llm_provider(config_data, llm_provider)
         updated = True
 
-    if openrouter_api_key is not None:
+    for field, label, key in (
+        ("openai_api_key", "OpenAI", openai_api_key),
+        ("openrouter_api_key", "OpenRouter", openrouter_api_key),
+    ):
+        if key is None:
+            continue
         from lecture_auto.application import ConfigRepository
 
-        ConfigRepository().set_secret("openrouter_api_key", openrouter_api_key)
-        config_data.pop("openrouter_api_key", None)
-        typer.echo("Global OpenRouter API key configured.")
+        ConfigRepository().set_secret(field, key)
+        config_data.pop(field, None)
+        typer.echo(f"Global {label} API key configured.")
         updated = True
 
     if gemini_api_key is not None:
@@ -528,12 +535,12 @@ def config_set(
         updated = True
 
     if llm_model_name is not None:
-        provider = os.environ.get("LLM_PROVIDER") or config_data.get("llm_provider", "gemini")
+        provider = normalize_llm_provider(os.environ.get("LLM_PROVIDER") or config_data.get("llm_provider"))
         normalized_model = llm_model_name.strip()
-        if provider not in {"openrouter", "ollama"}:
+        if provider not in {"openai", "openrouter", "ollama"}:
             normalized_model = normalize_gemini_model_name(normalized_model)
         valid_models = set(GEMINI_MODEL_CHOICES)
-        if provider not in {"openrouter", "ollama"} and normalized_model not in valid_models:
+        if provider not in {"openai", "openrouter", "ollama"} and normalized_model not in valid_models:
             typer.echo(
                 f"LLM model must be one of {valid_models}.",
                 err=True,
@@ -541,8 +548,8 @@ def config_set(
             raise typer.Exit(code=1)
         if not normalized_model:
             raise typer.BadParameter("LLM model cannot be empty", param_hint="--llm-model")
-        config_data["llm_model_name"] = normalized_model
-        typer.echo(f"Global LLM model set to: {config_data['llm_model_name']}")
+        set_llm_model(config_data, provider, normalized_model)
+        typer.echo(f"Global LLM model set to: {normalized_model}")
         updated = True
 
     if llm_thinking_level is not None:
@@ -701,6 +708,8 @@ def runtime_status(
     from lecture_auto.libreoffice_runtime import find_libreoffice
 
     status = asdict(LocalRuntimeManager().probe())
+    status["openai_installed"] = status["openrouter_installed"]
+    status["openai_version"] = status["openrouter_version"]
     status["libreoffice_path"] = find_libreoffice()
     if as_json:
         typer.echo(json.dumps(status, ensure_ascii=False, separators=(",", ":")))
@@ -710,6 +719,7 @@ def runtime_status(
     typer.echo(f"Whisper: {'installed' if status['whisper_installed'] else 'not installed'}")
     typer.echo(f"DeepFilterNet: {'installed' if status['deepfilter_installed'] else 'not installed'}")
     typer.echo(f"Gemini add-on: {'installed' if status['gemini_installed'] else 'not installed'}")
+    typer.echo(f"OpenAI add-on: {'installed' if status['openai_installed'] else 'not installed'}")
     typer.echo(f"OpenRouter add-on: {'installed' if status['openrouter_installed'] else 'not installed'}")
     typer.echo(f"LibreOffice: {status['libreoffice_path'] or 'not installed'}")
     if status.get("error"):
@@ -718,13 +728,13 @@ def runtime_status(
 
 @runtime_app.command("install")
 def runtime_install(
-    feature: str = typer.Option("all", "--feature", help="whisper, deepfilter, gemini, openrouter, libreoffice, or all (AI features)"),
+    feature: str = typer.Option("all", "--feature", help="whisper, deepfilter, gemini, openai, openrouter, libreoffice, or all (AI features)"),
 ) -> None:
     from lecture_auto.local_runtime import LocalRuntimeManager
 
     normalized = feature.strip().lower()
-    if normalized not in {"whisper", "deepfilter", "gemini", "openrouter", "libreoffice", "all"}:
-        raise typer.BadParameter("feature must be whisper, deepfilter, gemini, openrouter, libreoffice, or all")
+    if normalized not in {"whisper", "deepfilter", "gemini", "openai", "openrouter", "libreoffice", "all"}:
+        raise typer.BadParameter("feature must be whisper, deepfilter, gemini, openai, openrouter, libreoffice, or all")
     manager = LocalRuntimeManager()
 
     def progress(stage, completed, total, message) -> None:
@@ -742,6 +752,8 @@ def runtime_install(
         status = manager.install_deepfilter(progress=progress)
     elif normalized == "gemini":
         status = manager.install_gemini(progress=progress)
+    elif normalized == "openai":
+        status = manager.install({"openai"}, progress=progress)
     elif normalized == "openrouter":
         status = manager.install_openrouter(progress=progress)
     else:

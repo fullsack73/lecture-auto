@@ -282,6 +282,10 @@ gemma-4-26b-a4b-it
 gemma-4-31b-it
 ```
 
+### OpenAI API
+
+The OpenAI add-on uses `OPENAI_API_KEY` or the OpenAI key saved in desktop Settings. For installation commands and model requirements, see the [OpenAI provider setup](../README.md#providers).
+
 ### Ollama
 
 Ollama does not require an API key. The Ollama server must be running and the target model must be available.
@@ -355,13 +359,14 @@ LLM_PROVIDER
 LLM_MODEL
 LLM_THINKING_LEVEL
 GEMINI_API_KEY
+OPENAI_API_KEY
 ```
 
 ## Troubleshooting
 
 ### `No LLM adapter configured`
 
-Google API key is missing, or Ollama provider/model config is wrong.
+Check the selected provider and its credentials. For OpenAI, confirm that the OpenAI key is present and the shared SDK is installed.
 
 Google API:
 

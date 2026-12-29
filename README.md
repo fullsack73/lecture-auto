@@ -17,7 +17,7 @@ Lecture Auto records lecture audio, transcribes it, refines the transcript, and 
 - Search and open generated notes, transcripts, and recordings
 - Use the desktop GUI, CLI commands, or the interactive TUI
 
-Notes use the `structured-notes` format with step-by-step explanations and worked examples where the transcript supports them. The app reviews each draft for gaps and renders the final Markdown from the model's JSON.
+Notes use the `structured-notes` format with step-by-step explanations and worked examples where the transcript supports them. Relevant PDF pages can clarify covered terminology, formulas, and diagrams with page references. The app checks each draft for gaps and content outside the lecture scope before rendering Markdown. The most recent material reference can be reused for identical inputs during an app session to reduce repeated API costs.
 
 ## How to Install
 
@@ -269,10 +269,20 @@ compatible cuBLAS/cuDNN libraries.
 LLM:
 
 - `gemini`: Google API; supports hosted Gemini and Gemma 4 models
+- `openai`: OpenAI API for transcript refinement and structured note generation
 - `openrouter`: OpenRouter API for transcript refinement and note generation
 - `ollama`: Ollama server; note generation goes through a JSON harness and is rendered as structured Markdown
 
-In desktop Settings, install **OpenRouter SDK** under **Add-ons**, select **OpenRouter** as the LLM provider, and enter an [API key](https://openrouter.ai/keys) and model ID. The default is `openrouter/auto`. Notes require a model that supports JSON mode. OpenRouter receives the transcript and reads any attached PDF once. PDF parsing and model use may incur charges. Ollama renders PDF pages as images for vision models and extracts embedded PDF text for text-only models. Scanned PDFs require a vision model when using Ollama.
+In desktop **Settings**, install **OpenAI / OpenRouter SDK** in the **Local Processing** section (`로컬 처리 환경`). Select **OpenAI** as the LLM provider and enter your OpenAI API key. The default model is `gpt-5.4-mini`. Notes require JSON mode, and attached PDFs require a model that accepts text and images. The transcript and any attached PDF are sent to OpenAI. [OpenAI API keys](https://platform.openai.com/api-keys)
+
+For CLI use with OpenAI, set `OPENAI_API_KEY` in your environment and run the following commands.
+
+```bash
+lecture-auto runtime install --feature openai
+lecture-auto config set --llm-provider openai
+```
+
+To use OpenRouter, select **OpenRouter** with the same SDK and enter its own API key and model ID. The default is `openrouter/auto`. Notes require a model that supports JSON mode. OpenRouter receives the transcript and reads any attached PDF once. PDF parsing and model use may incur charges. Ollama renders PDF pages as images for vision models and extracts embedded PDF text for text-only models. Scanned PDFs require a vision model when using Ollama. [OpenRouter API keys](https://openrouter.ai/keys)
 
 For CLI use, set `OPENROUTER_API_KEY` in your environment and run:
 
@@ -308,6 +318,7 @@ LLM_PROVIDER
 LLM_MODEL
 LLM_THINKING_LEVEL
 GEMINI_API_KEY
+OPENAI_API_KEY
 OPENROUTER_API_KEY
 ```
 

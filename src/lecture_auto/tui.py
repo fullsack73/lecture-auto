@@ -17,7 +17,11 @@ import typer
 
 from lecture_auto.cli_output import format_command_error, format_command_output
 from lecture_auto.library_service import LibraryService
-from lecture_auto.llm_config import DEFAULT_GEMINI_MODEL, normalize_gemini_model_name
+from lecture_auto.application import SECRET_FIELDS
+from lecture_auto.llm_config import (
+    DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL, normalize_gemini_model_name,
+    set_llm_model, switch_llm_provider,
+)
 from lecture_auto.session_service import SessionCommandError
 from lecture_auto.stt_config import (
     LOCAL_MODEL_RECOMMENDATIONS,
@@ -154,10 +158,10 @@ def _select_stt_local_model(current: str = "") -> str | None:
 
 
 def _select_llm_model(provider: str = "", current: str = "") -> str | None:
-    """Select an LLM model for persisted config.
-    If provider is 'local', allow manual input. Otherwise use Google API presets.
-    """
+    """Select a Gemini preset or enter another provider's model ID."""
     provider = (provider or "").strip().lower()
+    if provider == "openai":
+        return _ask(f"OpenAI model ID (e.g. {DEFAULT_OPENAI_MODEL})", default=current or DEFAULT_OPENAI_MODEL)
     if provider == "openrouter":
         return _ask("OpenRouter model ID (e.g. openrouter/auto)", default=current)
     if provider in {"local", "ollama"}:
@@ -205,6 +209,11 @@ def _select_llm_provider(current: str = "") -> str | None:
             title="Google API",
             value="gemini",
             checked=normalized_current == "gemini" or normalized_current == "",
+        ),
+        questionary.Choice(
+            title="OpenAI",
+            value="openai",
+            checked=normalized_current == "openai",
         ),
         questionary.Choice(
             title="OpenRouter",
@@ -342,7 +351,7 @@ def _load_config() -> dict:
 
     repository = ConfigRepository()
     data = repository._read_raw()
-    for name in ("stt_api_key", "gemini_api_key", "openrouter_api_key"):
+    for name in SECRET_FIELDS:
         value = repository.secret_store.get(name)
         if value:
             data[name] = value
@@ -353,7 +362,7 @@ def _save_config(data: dict) -> None:
     from lecture_auto.application import ConfigRepository
 
     repository = ConfigRepository()
-    for name in ("stt_api_key", "gemini_api_key", "openrouter_api_key"):
+    for name in SECRET_FIELDS:
         if name in data:
             repository.set_secret(name, data.pop(name) or None)
     path = repository.path
@@ -825,6 +834,9 @@ def _menu_config() -> bool:
 
         if choice == "show":
             data = _load_config()
+            for name in SECRET_FIELDS:
+                if data.get(name):
+                    data[name] = "********"
             if data:
                 typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
             else:
@@ -878,6 +890,7 @@ def _menu_config() -> bool:
                 "── API Keys ──",
                 ("stt_api_key", "STT API key"),
                 ("gemini_api_key", "Google API key"),
+                ("openai_api_key", "OpenAI API key"),
                 ("openrouter_api_key", "OpenRouter API key"),
             ]
 
@@ -893,7 +906,7 @@ def _menu_config() -> bool:
                     else:
                         key, label = item
                         current = data.get(key, "")
-                        if key in ("stt_api_key", "gemini_api_key", "openrouter_api_key") and current:
+                        if key in SECRET_FIELDS and current:
                             display = f"[{'*' * min(len(current), 8)}] {label}"
                         else:
                             display = f"[{current}] {label}" if current else f"[ ] {label}"
@@ -955,8 +968,9 @@ def _menu_config() -> bool:
                         continue
                     if value == "__clear__":
                         value = ""
-                elif selected_key == "openrouter_api_key":
-                    value = questionary.password("OpenRouter API key").ask()
+                elif selected_key in {"openai_api_key", "openrouter_api_key"}:
+                    prompt = next(label for key, label in fields if key == selected_key)
+                    value = questionary.password(prompt).ask()
                     if not value:
                         continue
                 else:
@@ -992,17 +1006,21 @@ def _menu_config() -> bool:
                     if selected_key == "llm_provider":
                         normalized_provider = value.lower()
                         google_aliases = {"gemini", "google", "google_api", "google-api", "google api"}
-                        valid_providers = google_aliases | {"local", "ollama", "openrouter"}
+                        valid_providers = google_aliases | {"local", "ollama", "openai", "openrouter"}
                         if normalized_provider not in valid_providers:
-                            typer.echo("Invalid LLM provider. Use 'gemini', 'openrouter', or 'local'. Skipping.")
+                            typer.echo("Invalid LLM provider. Use gemini, openai, openrouter, or local. Skipping.")
                             continue
                         if normalized_provider in google_aliases:
                             value = "gemini"
                         elif normalized_provider == "ollama":
                             value = "local"
-                        previous = data.get("llm_provider", "gemini")
-                        if value != previous and "openrouter" in {value, previous}:
-                            data.pop("llm_model_name", None)
+                        switch_llm_provider(data, value)
+                        updated = True
+                        continue
+                    if selected_key == "llm_model_name":
+                        set_llm_model(data, data.get("llm_provider", "gemini"), value)
+                        updated = True
+                        continue
                     if selected_key in {
                         "use_dynaudnorm",
                         "stt_vad_filter",
@@ -1090,7 +1108,12 @@ def _menu_config() -> bool:
                         value = str(Path(value).expanduser().resolve())
                     data[selected_key] = value
                     updated = True
+                elif selected_key == "llm_model_name":
+                    set_llm_model(data, data.get("llm_provider", "gemini"), None)
+                    updated = True
                 elif selected_key in data:
+                    if selected_key == "llm_provider":
+                        switch_llm_provider(data, "gemini")
                     del data[selected_key]
                     updated = True
 

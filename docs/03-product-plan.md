@@ -68,7 +68,9 @@ PySide6 기반으로 같은 workspace와 세션 데이터를 공유한다. 세�
 ### 노트와 library
 
 - transcript와 선택적 수업 자료 context를 바탕으로 구조화 강의 노트 생성
-- Gemini PDF는 작업당 한 번 참고문으로 추출하고 재사용
+- 전사문 범위를 결정한 뒤 관련 PDF 페이지를 선별해 용어·수식·그림·예제를 보완하고, 자료의 관련 페이지를 표시
+- Gemini, OpenAI, OpenRouter에서는 선별 PDF를 한 번 참고문으로 추출하고 동일 입력 재시도 시 최근 참고문 재사용
+- 강의에서 다루지 않은 이론과 예제가 노트에 섞이지 않도록 내용 검토와 보완
 - 입력이 같은 노트 미리보기는 저장 시 추가 생성 없이 재사용
 - transcript의 중심 주제를 반영한 내용 기반 노트 제목 생성
 - 핵심 주제의 동작 과정, 이유, 성립 조건과 강의 예제 풀이를 담고 복습 질문의 답을 본문에서 확인
@@ -80,13 +82,14 @@ PySide6 기반으로 같은 workspace와 세션 데이터를 공유한다. 세�
 | 영역 | API/외부 | 로컬 |
 | --- | --- | --- |
 | STT | Deepgram, OpenAI-compatible | Whisper/faster-whisper |
-| LLM | Gemini/Gemma Google API, OpenRouter 애드온 | Ollama |
+| LLM | Gemini/Gemma Google API, OpenAI·OpenRouter 애드온 | Ollama |
 
 로컬 STT 기본 provider는 faster-whisper다. whisper.cpp/MLX, SenseVoiceSmall,
 Qwen3-ASR-0.6B, Moonshine 한국어 모델은 backend·모델·라이선스·패키징이 분리된
 benchmark 후보이며 검증 없이 사용자 기본값으로 자동 선택하지 않는다.
 
 외부 API와 로컬 모델은 동일한 세션 workflow를 공유하되, 인증·설치·성능·비용 조건은 provider별로 다르다.
+LLM provider를 전환하면 해당 provider에서 마지막으로 선택한 모델을 복원한다.
 
 ## E. 현재 제품 원칙과 비범위
 

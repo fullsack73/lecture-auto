@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from lecture_auto.cli import _build_service, app
@@ -464,15 +466,47 @@ def test_tui_llm_model_includes_gemma4_google_api_options() -> None:
     assert "gemma-4-31b-it" in values
 
 
-def test_cli_config_sets_openrouter_and_accepts_model_slug(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize(("provider", "model"), [("openrouter", "vendor/model:free"), ("openai", "gpt-4.1")])
+def test_cli_config_accepts_hosted_model_ids(tmp_path: Path, monkeypatch, provider, model) -> None:
     _set_test_home(monkeypatch, tmp_path)
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
 
     result = runner.invoke(app, [
-        "config", "set", "--llm-provider", "openrouter", "--llm-model", "vendor/model:free",
+        "config", "set", "--llm-provider", provider, "--llm-model", model,
     ])
 
     assert result.exit_code == 0, result.output
     config = json.loads(_config_path(tmp_path).read_text(encoding="utf-8"))
-    assert config["llm_provider"] == "openrouter"
-    assert config["llm_model_name"] == "vendor/model:free"
+    assert config["llm_provider"] == provider
+    assert config["llm_model_name"] == model
+
+
+def test_cli_provider_switch_restores_legacy_and_saved_model(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    config_path = tmp_path / ".lecture_auto" / "config.json"
+    config_path.parent.mkdir()
+    config_path.write_text(json.dumps({
+        "llm_provider": "gemini", "llm_model_name": "gemini-3.1-pro-preview",
+    }))
+    runner = CliRunner()
+    for args in (
+        ["--llm-provider", "openrouter", "--llm-model", "vendor/custom-model"],
+        ["--llm-provider", "gemini"],
+        ["--llm-provider", "openrouter"],
+    ):
+        result = runner.invoke(app, ["config", "set", *args])
+        assert result.exit_code == 0, result.output
+        config = json.loads(config_path.read_text())
+        expected = "gemini-3.1-pro-preview" if config["llm_provider"] == "gemini" else "vendor/custom-model"
+        assert config["llm_model_name"] == expected
+
+
+def test_cli_openai_addon_install_routes_to_managed_runtime() -> None:
+    with patch("lecture_auto.local_runtime.LocalRuntimeManager.install", return_value=SimpleNamespace(python_path="managed/python")) as install:
+        result = runner.invoke(app, ["runtime", "install", "--feature", "openai"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "Runtime ready: managed/python"
+    assert install.call_args.args == ({"openai"},)

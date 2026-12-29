@@ -17,7 +17,7 @@
 - 생성된 노트, 전사문, 녹음 파일 검색/열기
 - 데스크톱 GUI, CLI 명령, 대화형 TUI 지원
 
-노트는 `structured-notes` 형식으로 생성된다. 핵심 주제의 작동 단계와 조건을 설명하고, 전사문에 있는 예제는 풀이와 함께 담는다. 앱은 빠진 설명과 복습 질문의 답을 검토한 뒤 JSON을 Markdown으로 렌더링한다.
+노트는 `structured-notes` 형식으로 생성된다. 핵심 주제의 작동 단계와 조건을 설명하고, 전사문에 있는 예제는 풀이와 함께 담는다. 강의에서 다룬 내용을 기준으로 관련 PDF 페이지를 선별해 용어·수식·그림을 보완하고 가능한 경우 페이지를 표시한다. 앱은 빠진 설명, 강의 범위를 벗어난 내용과 복습 질문을 검토한 뒤 JSON을 Markdown으로 렌더링한다. 같은 입력의 최근 참고문은 앱 실행 중 재사용해 반복 처리 비용을 줄인다.
 
 ## How to Install
 
@@ -274,10 +274,20 @@ benchmark 후보다. 별도 native runtime·모델 cache·배포물이 필요해
 LLM:
 
 - `gemini`: Google API. hosted Gemini와 Gemma 4 model 지원
+- `openai`: OpenAI API로 전사문 정제 및 구조화 노트 생성
 - `openrouter`: OpenRouter API로 전사문 정제 및 노트 생성
 - `ollama`: Ollama server. 노트 생성은 JSON harness를 거쳐 structured Markdown으로 렌더링
 
-데스크톱 **설정 → 애드온**에서 **OpenRouter SDK**를 설치한다. LLM provider에서 **OpenRouter**를 선택해 [API 키](https://openrouter.ai/keys)와 모델 ID를 입력한다. 기본 모델 ID는 `openrouter/auto`다. 노트 생성에는 JSON 모드를 지원하는 모델이 필요하다. 전사문과 첨부 PDF는 OpenRouter로 전송된다. PDF 파싱과 모델 호출에 요금이 발생할 수 있다. Ollama는 비전 모델에 PDF 페이지를 이미지로 전달하고, 텍스트 모델에는 PDF에서 추출한 텍스트를 전달한다. Ollama에서 스캔 PDF를 쓰려면 비전 모델이 필요하다.
+데스크톱 **설정 → 로컬 처리 환경**에서 **OpenAI / OpenRouter SDK**를 설치한다. LLM provider로 **OpenAI**를 선택하고 OpenAI API 키를 입력한다. 기본 모델은 `gpt-5.4-mini`다. 노트 생성에는 JSON 모드가 필요하고 PDF를 첨부하려면 텍스트와 이미지 입력을 지원하는 모델을 선택한다. 전사문과 첨부 PDF는 OpenAI로 전송된다. [OpenAI API 키 발급](https://platform.openai.com/api-keys)
+
+CLI에서 OpenAI를 사용하려면 환경변수 `OPENAI_API_KEY`를 설정한 뒤 아래 명령을 실행한다.
+
+```bash
+lecture-auto runtime install --feature openai
+lecture-auto config set --llm-provider openai
+```
+
+OpenRouter를 사용하려면 같은 SDK를 설치하고 LLM provider에 **OpenRouter**를 선택한 뒤 별도의 API 키와 모델 ID를 입력한다. 기본 모델 ID는 `openrouter/auto`다. 노트 생성에는 JSON 모드를 지원하는 모델이 필요하다. 전사문과 첨부 PDF는 OpenRouter로 전송된다. PDF 파싱과 모델 호출에 요금이 발생할 수 있다. Ollama는 비전 모델에 PDF 페이지를 이미지로 전달하고, 텍스트 모델에는 PDF에서 추출한 텍스트를 전달한다. Ollama에서 스캔 PDF를 쓰려면 비전 모델이 필요하다. [OpenRouter API 키 발급](https://openrouter.ai/keys)
 
 CLI에서는 환경변수 `OPENROUTER_API_KEY`를 설정한 뒤 아래 명령을 실행한다.
 
@@ -332,6 +342,7 @@ LLM_PROVIDER
 LLM_MODEL
 LLM_THINKING_LEVEL
 GEMINI_API_KEY
+OPENAI_API_KEY
 OPENROUTER_API_KEY
 ```
 

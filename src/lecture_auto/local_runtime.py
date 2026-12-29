@@ -18,12 +18,12 @@ from typing import Any, Callable, Literal
 from lecture_auto.tasking import CancellationToken, TaskCancelledError
 
 
-RuntimeFeature = Literal["whisper", "deepfilter", "gemini", "openrouter"]
+RuntimeFeature = Literal["whisper", "deepfilter", "gemini", "openai", "openrouter"]
 RuntimeProgress = Callable[[str, int | float | None, int | float | None, str], None]
 
 WHISPER_PACKAGES = ("faster-whisper>=1.0.0",)
 DEEPFILTER_PACKAGES = ("torch>=2.2.0", "torchaudio>=2.2.0", "deepfilternet>=0.5.6")
-OPENROUTER_PACKAGES = ("openai>=1.0.0", "httpx[socks]")
+OPENAI_PACKAGES = ("openai>=1.0.0", "httpx[socks]")
 GEMINI_PACKAGES = ("google-genai>=1.0.0",)
 
 
@@ -39,6 +39,7 @@ class LocalRuntimeMissingError(LocalRuntimeError):
             "whisper": "Whisper",
             "deepfilter": "DeepFilterNet",
             "gemini": "Gemini",
+            "openai": "OpenAI",
             "openrouter": "OpenRouter",
         }[feature]
         super().__init__(f"{label} add-on is not installed. Open Settings > Add-ons to install it.")
@@ -76,6 +77,7 @@ class RuntimeStatus:
             "whisper": self.whisper_installed,
             "deepfilter": self.deepfilter_installed,
             "gemini": self.gemini_installed,
+            "openai": self.openrouter_installed,
             "openrouter": self.openrouter_installed,
         }[feature]
 
@@ -526,8 +528,8 @@ class LocalRuntimeManager:
                 packages.extend(DEEPFILTER_PACKAGES)
             if "gemini" in requested:
                 packages.extend(GEMINI_PACKAGES)
-            if "openrouter" in requested:
-                packages.extend(OPENROUTER_PACKAGES)
+            if requested & {"openai", "openrouter"}:
+                packages.extend(OPENAI_PACKAGES)
             self._step(progress, "packages", 2, 4, "Installing add-on packages")
             self._run_command([str(uv), "pip", "install", "--python", str(_python_in_venv(staging)), *packages], env, progress, token)
             token.raise_if_cancelled()
@@ -627,7 +629,7 @@ class LocalRuntimeManager:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         python = self.python_for(feature)
-        worker_script = self.gemini_worker_script if feature in {"gemini", "openrouter"} else self.worker_script
+        worker_script = self.gemini_worker_script if feature in {"gemini", "openai", "openrouter"} else self.worker_script
         if feature == "whisper":
             return self._run_persistent_worker(
                 python,

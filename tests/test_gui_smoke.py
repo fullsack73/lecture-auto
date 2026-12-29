@@ -390,6 +390,7 @@ def test_settings_disable_fields_for_inactive_stt_and_llm_providers(tmp_path: Pa
     window = make_window(tmp_path, qtbot)
     page = window.settings_page
     page._runtime_probe_requested = True
+    window.show_page(3)
     page.stt_key.setText("keep-stt-key")
     page.llm_key.setText("keep-llm-key")
 
@@ -414,6 +415,39 @@ def test_settings_disable_fields_for_inactive_stt_and_llm_providers(tmp_path: Pa
 
     assert all(control.isEnabled() for control in page._gemini_controls)
     assert all(not control.isEnabled() for control in page._ollama_controls)
+    assert not page.openai_key.isEnabled()
+
+    page.llm_provider.setCurrentIndex(page.llm_provider.findData("openai"))
+    assert page.openai_key.isEnabled()
+    assert not page.llm_key.isEnabled()
+    assert page.llm_model.text() == "gpt-5.4-mini"
+    page.openai_key.setText("new-openai-key")
+    page.openai_key.editingFinished.emit()
+    qtbot.waitUntil(lambda: window.config.llm.provider == "openai", timeout=2000)
+    assert window.repository.get_secret("openai_api_key") == "new-openai-key"
+
+
+def test_settings_remembers_each_llm_provider_model(tmp_path: Path, qtbot) -> None:
+    window = make_window(tmp_path, qtbot)
+    page = window.settings_page
+    page._runtime_probe_requested = True
+    window.show_page(3)
+
+    page.llm_model.setText("gemini-3.1-pro-preview")
+    page.llm_provider.setCurrentIndex(page.llm_provider.findData("openrouter"))
+    assert page.llm_model.text() == "openrouter/auto"
+    page.llm_model.setText("vendor/custom-model")
+    page.llm_provider.setCurrentIndex(page.llm_provider.findData("gemini"))
+    assert page.llm_model.text() == "gemini-3.1-pro-preview"
+    qtbot.waitUntil(lambda: window.config.llm.model_name == "gemini-3.1-pro-preview", timeout=2000)
+
+    saved = window.repository.load(load_secrets=False)
+    assert saved.llm_models["openrouter"] == "vendor/custom-model"
+    window.reload_services(saved)
+    page.llm_provider.setCurrentIndex(page.llm_provider.findData("openrouter"))
+    assert page.llm_model.text() == "vendor/custom-model"
+    qtbot.waitUntil(lambda: window.config.llm.provider == "openrouter", timeout=2000)
+    assert window.repository.load(load_secrets=False).llm.model_name == "vendor/custom-model"
 
 
 def test_settings_value_controls_ignore_mouse_wheel(tmp_path: Path, qtbot) -> None:

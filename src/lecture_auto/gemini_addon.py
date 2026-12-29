@@ -11,14 +11,17 @@ class HostedLLMAddonAdapter:
     """Runs hosted LLM work in the separately installed managed Python runtime."""
 
     def __init__(self, config: LLMConfig, runtime_manager: LocalRuntimeManager) -> None:
+        from lecture_auto.llm_adapter import _MaterialReferenceCache
+
         self.config = config
         self.runtime_manager = runtime_manager
+        self._material_cache = _MaterialReferenceCache()
 
     def _run(self, action: str, **payload: Any) -> str:
         try:
             return self._run_worker(action, payload)
         except LocalRuntimeError as exc:
-            if self.config.provider != "openrouter":
+            if self.config.provider not in {"openai", "openrouter"}:
                 raise
             from lecture_auto.llm_adapter import (
                 LLMConfigError, LLMNoteQualityError, LLMProviderAuthError, LLMTransientNetworkError,
@@ -62,13 +65,22 @@ class HostedLLMAddonAdapter:
         context_topic: str | None = None,
         material_path: str | None = None,
     ) -> str:
-        return self._run(
-            f"{self.config.provider}_generate_notes",
-            transcript=transcript,
-            template=template,
-            context_topic=context_topic,
-            material_path=material_path,
-        )
+        from contextlib import nullcontext
+        from lecture_auto.llm_adapter import _select_material_pdf
+
+        cache = self._material_cache.for_input(material_path, transcript, self.config)
+        prepared = (_select_material_pdf(material_path, transcript) if material_path
+                    else nullcontext((None, [])))
+        with prepared as (attachment, pages):
+            return self._run(
+                f"{self.config.provider}_generate_notes",
+                transcript=transcript,
+                template=template,
+                context_topic=context_topic,
+                material_path=attachment,
+                material_pages=pages,
+                material_reference_cache=cache,
+            )
 
 
 GeminiAddonAdapter = HostedLLMAddonAdapter

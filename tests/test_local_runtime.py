@@ -107,6 +107,7 @@ def test_probe_parses_versions_and_external_python(tmp_path: Path) -> None:
     assert status.gemini_installed is True
     assert status.openrouter_installed is True
     assert status.openrouter_version == "2.0.0"
+    assert status.supports("openai")
     assert status.whisper_version == "1.2.0"
 
 

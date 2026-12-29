@@ -26,11 +26,13 @@ def _add_bundled_source_to_path() -> None:
 
 def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     _add_bundled_source_to_path()
-    from lecture_auto.llm_adapter import GeminiLLMAdapter, OpenRouterLLMAdapter
+    from lecture_auto.llm_adapter import GeminiLLMAdapter, OpenAILLMAdapter, OpenRouterLLMAdapter
     from lecture_auto.llm_config import LLMConfig
 
     config = LLMConfig(**dict(request.get("config") or {}))
-    if config.provider == "openrouter":
+    if config.provider == "openai":
+        adapter = OpenAILLMAdapter(config)
+    elif config.provider == "openrouter":
         adapter = OpenRouterLLMAdapter(config)
     elif config.provider == "gemini":
         adapter = GeminiLLMAdapter(config, use_addon=False)
@@ -50,6 +52,8 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             str(request.get("template") or ""),
             context_topic=request.get("context_topic"),
             material_path=request.get("material_path"),
+            material_pages=request.get("material_pages"),
+            material_reference_cache=request.get("material_reference_cache"),
         )
     else:
         raise ValueError(f"Unknown hosted LLM worker action: {action}")
@@ -63,9 +67,8 @@ def main() -> None:
         raise SystemExit(2)
     try:
         request = json.loads(line)
-        is_openrouter = (request.get("config") or {}).get("provider") == "openrouter"
-        provider = "openrouter" if is_openrouter else "gemini"
-        label = "OpenRouter" if is_openrouter else "Gemini"
+        provider = (request.get("config") or {}).get("provider", "gemini")
+        label = {"openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Gemini"}[provider]
         emit("progress", stage=provider, completed=0, total=1, message=f"Calling {label} add-on")
         result = dispatch(request)
         emit("progress", stage="complete", completed=1, total=1, message=f"{label} add-on complete")

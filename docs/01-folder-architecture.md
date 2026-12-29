@@ -56,7 +56,7 @@ src/lecture_auto/
 ├─ deepgram_adapter.py           # Deepgram adapter
 ├─ whisper_adapter.py            # local Whisper/faster-whisper adapter
 ├─ llm_config.py, llm_adapter.py # LLM 설정, 전사 정제, 노트 생성
-├─ gemini_addon*.py              # Gemini·OpenRouter 애드온 worker 경로
+├─ gemini_addon*.py              # Gemini·OpenAI·OpenRouter 애드온 worker 경로
 ├─ local_runtime.py              # Ollama/local runtime 관리
 ├─ local_ai_worker.py            # local AI worker 실행
 ├─ local_worker_adapter.py       # local worker adapter
@@ -117,6 +117,8 @@ segment timestamp, confidence, 선택적 word timestamp를 보존하는 versione
 LLM 진단 로그는 workspace와 별도로 `~/.lecture_auto/logs/llm-usage.jsonl`에 둔다.
 요청 단계, provider 사용량, Gemini 노트 응답 종료 사유를 보관하며 콘텐츠와 자격 증명은 포함하지 않는다.
 노트 미리보기 재사용 상태는 SessionService 메모리에만 두고 파일/schema를 추가하지 않는다.
+LLM adapter는 PDF 선별본과 최근 참고문 캐시를 전용 임시 디렉터리에 두고
+adapter 수명에 맞춰 정리한다. 사용자 workspace의 원본 강의 자료는 그대로 보존한다.
 
 정제 중간 결과는 선택한 전사문 옆 `*.refine-checkpoint.json`에만 저장한다.
 이 파일은 사용자 workspace 데이터이며 정제 성공 후 제거된다.
